@@ -1812,6 +1812,7 @@ int RsServer::StartupRetroShare()
 		mConfigMgr->addConfiguration("banlist.cfg"     , mBanList);
 
 	mConfigMgr->addConfiguration("servicecontrol.cfg", serviceCtrl);
+	mConfigMgr->addConfiguration("trafficstats.cfg", mBwCtrl);
 	mConfigMgr->addConfiguration("reputations.cfg" , mReputations);
 #ifdef ENABLE_GROUTER
 	mConfigMgr->addConfiguration("grouter.cfg"     , gr);

@@ -29,6 +29,7 @@
 #include "rsitems/rsbwctrlitems.h"
 #include "services/p3service.h"
 #include "pqi/pqiservicemonitor.h"
+#include "pqi/p3cfgmgr.h"
 #include "retroshare/rsconfig.h" // for datatypes.
 
 class pqipersongrp;
@@ -66,7 +67,7 @@ class BwCtrlData
   * Sadly this has to be strongly integrated into pqi, with ref to pqipersongrp.
   */
 
-class p3BandwidthControl: public p3Service, public pqiServiceMonitor
+class p3BandwidthControl: public p3Service, public pqiServiceMonitor, public p3Config
 {
 	public:
 		explicit p3BandwidthControl(pqipersongrp *pg);
@@ -91,6 +92,19 @@ class p3BandwidthControl: public p3Service, public pqiServiceMonitor
 
         virtual int ExtractTrafficInfo(std::list<RSTrafficClue> &out_stats, std::list<RSTrafficClue> &in_stats);
 
+		/***** cumulative traffic statistics, kept across sessions *****/
+
+		/*!
+		 * Counts one item. Called by pqistreamer exactly once for every item that is
+		 * sent or received, possibly from several threads and with the streamer mutex
+		 * locked. It must therefore not call back into pqi.
+		 */
+		void addTraffic(const RsPeerId& peer_id, uint16_t service_id, uint32_t size, bool incoming);
+
+		void getCumulativeTrafficByPeer(std::map<RsPeerId, RsCumulativeTrafficStats>& stats);
+		void getCumulativeTrafficByService(std::map<uint16_t, RsCumulativeTrafficStats>& stats);
+		void clearCumulativeTraffic(bool clearPeerStats, bool clearServiceStats);
+
 		/*!
 		 * Interface stuff.
 		 */
@@ -100,10 +114,9 @@ class p3BandwidthControl: public p3Service, public pqiServiceMonitor
 
 
 		/************* from p3Config *******************/
-		//virtual RsSerialiser *setupSerialiser() ;
-		//virtual bool saveList(bool& cleanup, std::list<RsItem*>&) ;
-		//virtual void saveDone();
-		//virtual bool loadList(std::list<RsItem*>& load) ;
+		virtual RsSerialiser *setupSerialiser() override;
+		virtual bool saveList(bool& cleanup, std::list<RsItem*>&) override;
+		virtual bool loadList(std::list<RsItem*>& load) override;
 
 private:
 
@@ -120,6 +133,13 @@ private:
 
 		RsBwRates mTotalRates;
 		std::map<RsPeerId, BwCtrlData> mBwMap;
+
+		// Separate mutex because addTraffic() is called with the streamer mutex locked.
+		// No other mutex may be locked while holding it.
+		RsMutex mTrafficMtx;
+		std::map<RsPeerId, RsCumulativeTrafficStats> mCumulativeTrafficByPeer;
+		std::map<uint16_t, RsCumulativeTrafficStats> mCumulativeTrafficByService;
+		bool mTrafficChanged; // since the last call to IndicateConfigChanged()
 
 };
 

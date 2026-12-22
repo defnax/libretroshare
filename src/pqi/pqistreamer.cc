@@ -33,6 +33,7 @@
 #include "retroshare/rsids.h"     // for operator<<
 #include "rsserver/p3face.h"      // for RsServer
 #include "serialiser/rsserial.h"  // for RsItem, RsSerialiser, getRsItemSize
+#include "services/p3bwctrl.h"    // for rsBandwidthControl
 #include "util/rsdebug.h"         // for pqioutput, PQL_ALERT, PQL_DEBUG_ALL
 #include "util/rsmemory.h"        // for rs_malloc
 #include "util/rsprint.h"         // for BinToHex
@@ -414,6 +415,9 @@ int	pqistreamer::queue_outpqi_locked(RsItem *pqi,uint32_t& pktsize)
 
     	locked_addTrafficClue(pqi,pktsize,mCurrentStatsChunk_Out) ;
 
+    	if(rsBandwidthControl)
+    		rsBandwidthControl->addTraffic(pqi->PeerId(),pqi->PacketService(),pktsize,false) ;
+
         /*******************************************************************************************/
 
 	if (mRsSerialiser->serialise(pqi, ptr, &pktsize))
@@ -466,6 +470,9 @@ int 	pqistreamer::handleincomingitem(RsItem *pqi,int len)
 	{
 		RsStackMutex stack(mStreamerMtx); /**** LOCKED MUTEX ****/
 		locked_addTrafficClue(pqi,len,mCurrentStatsChunk_In) ;
+
+		if(rsBandwidthControl)
+			rsBandwidthControl->addTraffic(pqi->PeerId(),pqi->PacketService(),len,true) ;
 	}
 	/*******************************************************************************************/
 

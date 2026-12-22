@@ -27,6 +27,7 @@
 
 #include "services/p3bwctrl.h"
 #include "rsitems/rsbwctrlitems.h"
+#include "rsitems/rstrafficstatsitems.h"
 
 #include <sys/time.h>
 
@@ -43,7 +44,7 @@ p3BandwidthControl *rsBandwidthControl;
 
 
 p3BandwidthControl::p3BandwidthControl(pqipersongrp *pg)
-	:p3Service(), mPg(pg), mBwMtx("p3BwCtrl")
+	:p3Service(), mPg(pg), mBwMtx("p3BwCtrl"), mTrafficMtx("p3BwCtrl traffic"), mTrafficChanged(false)
 {
 	addSerialType(new RsBwCtrlSerialiser());
 
@@ -90,6 +91,16 @@ int	p3BandwidthControl::tick()
 	if (doCheck)
 	{
 		checkAvailableBandwidth();
+
+		bool trafficChanged;
+		{
+			RS_STACK_MUTEX(mTrafficMtx);
+			trafficChanged = mTrafficChanged;
+			mTrafficChanged = false;
+		}
+
+		if (trafficChanged)
+			IndicateConfigChanged(RsConfigMgr::CheckPriority::SAVE_LESS);
 	}
 
 	return 0;
@@ -310,6 +321,109 @@ int p3BandwidthControl::getAllBandwidthRates(std::map<RsPeerId, RsConfigDataRate
 int     p3BandwidthControl::ExtractTrafficInfo(std::list<RSTrafficClue>& out_stats, std::list<RSTrafficClue>& in_stats)
 {
     return mPg->ExtractTrafficInfo(out_stats,in_stats) ;
+}
+
+static void addToStats(RsCumulativeTrafficStats& stats, uint32_t size, bool incoming, rstime_t now)
+{
+	if (incoming)
+	{
+		stats.bytesIn += size;
+		++stats.countIn;
+	}
+	else
+	{
+		stats.bytesOut += size;
+		++stats.countOut;
+	}
+
+	if (stats.firstSeen == 0)
+		stats.firstSeen = now;
+	stats.lastSeen = now;
+}
+
+void p3BandwidthControl::addTraffic(const RsPeerId& peer_id, uint16_t service_id, uint32_t size, bool incoming)
+{
+	// Not a friend, e.g. the connection to a friend server
+	if (peer_id.isNull())
+		return;
+
+	const rstime_t now = time(NULL);
+
+	RS_STACK_MUTEX(mTrafficMtx);
+
+	addToStats(mCumulativeTrafficByPeer[peer_id], size, incoming, now);
+	addToStats(mCumulativeTrafficByService[service_id], size, incoming, now);
+	mTrafficChanged = true;
+}
+
+void p3BandwidthControl::getCumulativeTrafficByPeer(std::map<RsPeerId, RsCumulativeTrafficStats>& stats)
+{
+	RS_STACK_MUTEX(mTrafficMtx);
+	stats = mCumulativeTrafficByPeer;
+}
+
+void p3BandwidthControl::getCumulativeTrafficByService(std::map<uint16_t, RsCumulativeTrafficStats>& stats)
+{
+	RS_STACK_MUTEX(mTrafficMtx);
+	stats = mCumulativeTrafficByService;
+}
+
+void p3BandwidthControl::clearCumulativeTraffic(bool clearPeerStats, bool clearServiceStats)
+{
+	{
+		RS_STACK_MUTEX(mTrafficMtx);
+
+		if (clearPeerStats)
+			mCumulativeTrafficByPeer.clear();
+
+		if (clearServiceStats)
+			mCumulativeTrafficByService.clear();
+	}
+
+	IndicateConfigChanged(RsConfigMgr::CheckPriority::SAVE_NOW);
+}
+
+RsSerialiser *p3BandwidthControl::setupSerialiser()
+{
+	RsSerialiser *rss = new RsSerialiser;
+	rss->addSerialType(new RsTrafficStatsSerialiser());
+	return rss;
+}
+
+bool p3BandwidthControl::saveList(bool& cleanup, std::list<RsItem*>& items)
+{
+	cleanup = true;
+
+	RsTrafficStatsConfigItem *item = new RsTrafficStatsConfigItem();
+	getCumulativeTrafficByPeer(item->peerStats);
+	getCumulativeTrafficByService(item->serviceStats);
+	items.push_back(item);
+
+	return true;
+}
+
+bool p3BandwidthControl::loadList(std::list<RsItem*>& load)
+{
+	RS_STACK_MUTEX(mTrafficMtx);
+
+	for (RsItem *item : load)
+	{
+		RsTrafficStatsConfigItem *stats = dynamic_cast<RsTrafficStatsConfigItem*>(item);
+
+		if (stats)
+		{
+			for (const auto& it : stats->peerStats)
+				mCumulativeTrafficByPeer[it.first] += it.second;
+
+			for (const auto& it : stats->serviceStats)
+				mCumulativeTrafficByService[it.first] += it.second;
+		}
+
+		delete item;
+	}
+	load.clear();
+
+	return true;
 }
 
 int p3BandwidthControl::printRateInfo_locked(std::ostream &out)

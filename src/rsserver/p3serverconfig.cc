@@ -22,7 +22,6 @@
 #include <retroshare/rsturtle.h>
 #include "rsserver/p3serverconfig.h"
 #include "services/p3bwctrl.h"
-#include "rsitems/rstrafficstatsitems.h"
 
 #include "pqi/authgpg.h"
 #include "pqi/authssl.h"
@@ -185,105 +184,51 @@ int p3ServerConfig::getTrafficInfo(std::list<RSTrafficClue>& out_lst,std::list<R
         return 0 ;
 }
 
+// The cumulative statistics are collected and saved by p3BandwidthControl. Reading them has no side effects.
+
 bool p3ServerConfig::getCumulativeTrafficByPeer(std::map<RsPeerId, RsCumulativeTrafficStats>& stats)
 {
-    RsStackMutex stack(configMtx);
+    stats.clear();
 
-    // First, update cumulative stats from current traffic clues
-    std::list<RSTrafficClue> out_lst, in_lst;
-    if (rsBandwidthControl)
-    {
-        rsBandwidthControl->ExtractTrafficInfo(out_lst, in_lst);
-        
-        rstime_t now = time(nullptr);
-        
-        // Accumulate outgoing traffic
-        for (const auto& clue : out_lst)
-        {
-            auto& peerStats = mCumulativeTrafficByPeer[clue.peer_id];
-            peerStats.bytesOut += clue.size;
-            peerStats.countOut += clue.count;
-            if (peerStats.firstSeen == 0) peerStats.firstSeen = now;
-            peerStats.lastSeen = now;
-        }
-        
-        // Accumulate incoming traffic
-        for (const auto& clue : in_lst)
-        {
-            auto& peerStats = mCumulativeTrafficByPeer[clue.peer_id];
-            peerStats.bytesIn += clue.size;
-            peerStats.countIn += clue.count;
-            if (peerStats.firstSeen == 0) peerStats.firstSeen = now;
-            peerStats.lastSeen = now;
-        }
-    }
-    
-    stats = mCumulativeTrafficByPeer;
+    if (!rsBandwidthControl)
+        return false;
+
+    rsBandwidthControl->getCumulativeTrafficByPeer(stats);
     return true;
 }
 
 bool p3ServerConfig::getCumulativeTrafficByService(std::map<uint16_t, RsCumulativeTrafficStats>& stats)
 {
-    RsStackMutex stack(configMtx);
+    stats.clear();
 
-    // First, update cumulative stats from current traffic clues
-    std::list<RSTrafficClue> out_lst, in_lst;
-    if (rsBandwidthControl)
-    {
-        rsBandwidthControl->ExtractTrafficInfo(out_lst, in_lst);
-        
-        rstime_t now = time(nullptr);
-        
-        // Accumulate outgoing traffic by service
-        for (const auto& clue : out_lst)
-        {
-            auto& serviceStats = mCumulativeTrafficByService[clue.service_id];
-            serviceStats.bytesOut += clue.size;
-            serviceStats.countOut += clue.count;
-            if (serviceStats.firstSeen == 0) serviceStats.firstSeen = now;
-            serviceStats.lastSeen = now;
-        }
-        
-        // Accumulate incoming traffic by service
-        for (const auto& clue : in_lst)
-        {
-            auto& serviceStats = mCumulativeTrafficByService[clue.service_id];
-            serviceStats.bytesIn += clue.size;
-            serviceStats.countIn += clue.count;
-            if (serviceStats.firstSeen == 0) serviceStats.firstSeen = now;
-            serviceStats.lastSeen = now;
-        }
-    }
-    
-    stats = mCumulativeTrafficByService;
+    if (!rsBandwidthControl)
+        return false;
+
+    rsBandwidthControl->getCumulativeTrafficByService(stats);
     return true;
 }
 
 bool p3ServerConfig::clearCumulativeTraffic(bool clearPeerStats, bool clearServiceStats)
 {
-    RsStackMutex stack(configMtx);
-    
-    if (clearPeerStats)
-        mCumulativeTrafficByPeer.clear();
-    
-    if (clearServiceStats)
-        mCumulativeTrafficByService.clear();
-    
+    if (!rsBandwidthControl)
+        return false;
+
+    rsBandwidthControl->clearCumulativeTraffic(clearPeerStats, clearServiceStats);
     return true;
 }
 
 bool p3ServerConfig::getTotalCumulativeTraffic(RsCumulativeTrafficStats& stats)
 {
-    RsStackMutex stack(configMtx);
-    
     stats.clear();
-    
+
+    std::map<RsPeerId, RsCumulativeTrafficStats> peerStats;
+    if (!getCumulativeTrafficByPeer(peerStats))
+        return false;
+
     // Sum up all peer stats
-    for (const auto& pair : mCumulativeTrafficByPeer)
-    {
+    for (const auto& pair : peerStats)
         stats += pair.second;
-    }
-    
+
     return true;
 }
 
